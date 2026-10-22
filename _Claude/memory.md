@@ -12,6 +12,9 @@ Biçim:
 
 ---
 
+## 2026-10-22 15:06 — Commit 5be88fa + merkez deploy (SQLite/Redis yedek kaynakları)
+- `deploy.sh` → merkez 1.13.2 sağlıklı, loglar temiz, eski imaj silindi. Uçtan uca "Şimdi yedekle" henüz denenmedi (kullanıcı arayüzden çalıştıracak).
+
 ## 2026-10-22 14:59 — Yedekleme/Veritabanı: SQLite dosyaları ve Redis listeye eklendi
 - Sorun: sekme yalnız imaj adı postgres/mysql olan container'ları buluyordu; `/database` envanterindeki SQLite dosyaları (defterim, homeassistant, vaultwarden, spiderfoot, pihole…) ve Redis (paperless-broker) görünmüyordu.
 - `discover.ts` (`isRedisImage`, envanterden SQLite), `sources.ts` (`copySqlite` = panel imajında `VACUUM INTO`, `dumpRedis` = `redis-cli --rdb`), yeni kaynak türü `sqlite` (`types.ts`, `store/jobs.ts`, API doğrulaması), `SystemTab.tsx` satırı, `SnapshotBrowser` Redis'i DB geri yükleme listesinden çıkarır; metinler `backupEngine.sqlite*`, `backup.scope.sqliteHint/redisHint`, `backup.source.sqlite` (tr/en/de).
