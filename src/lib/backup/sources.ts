@@ -8,7 +8,8 @@ import { dataDir, getDb } from "@/lib/db/client";
 import { connectionSecrets } from "@/lib/dbadmin/store";
 import { listConnections } from "@/lib/dbadmin/store";
 import { currentHostId, LOCAL_HOST_ID } from "@/lib/hosts/context";
-import { panelContainerName } from "@/lib/host/self";
+import { panelContainerName, panelImage } from "@/lib/host/self";
+import { getDockerProvider } from "@/lib/providers";
 import { serverT } from "@/lib/i18n/runtime";
 import {
   credentialsFromEnv,
@@ -16,6 +17,7 @@ import {
   existingHostPaths,
   HOST_MOUNT,
   inspectContainer,
+  isRedisImage,
   isSystemBind,
   toMounts,
 } from "./discover";
@@ -32,7 +34,7 @@ import type { BackupJob, DbEngineKind, DockerMount } from "./types";
  *   /src/docker/<container>/<hedef>   container volume'leri ve bind'ları (ro)
  *   /src/docker/_compose/<proje>      compose klasörü (ro)
  *   /host/<yol>                       işletim sistemi (host kökü, ro)
- *   /stage/job-<id>/...               dökümler ve container manifestleri
+ *   /stage/job-<id>/...               dökümler (db/), SQLite kopyaları (sqlite/), container manifestleri
  *   /data                             v1'den taşınan tek kaynaklı işler
  */
 
@@ -76,6 +78,15 @@ export function composeSourcePath(project: string): string {
 
 export function dumpFileName(container: string): string {
   return `${slug(container)}.sql`;
+}
+
+export function redisDumpFileName(container: string): string {
+  return `${slug(container)}.rdb`;
+}
+
+/** SQLite kopyasının adı: host yolundan (`/a/b/x.db` → `a_b_x.db`). */
+export function sqliteCopyName(hostPath: string): string {
+  return slug(hostPath);
 }
 
 /** Bir bind satırı: Docker'ın "kaynak:hedef:ro" sözdizimi. */
@@ -133,7 +144,7 @@ export async function prepareSources(job: BackupJob, hooks: PrepareHooks): Promi
   const openStaging = async () => {
     if (staging) return;
     const dir = stageDir(job.id);
-    const result = await shellRun(`rm -rf ${dir} && mkdir -p ${dir}/docker ${dir}/db`, {
+    const result = await shellRun(`rm -rf ${dir} && mkdir -p ${dir}/docker ${dir}/db ${dir}/sqlite`, {
       binds: [`${stagingVolume()}:${STAGE_MOUNT}`],
     });
     if (result.exitCode !== 0) throw new Error(serverT("backupEngine.stagingFailed", { output: result.output.slice(0, 300) }));
@@ -202,7 +213,16 @@ export async function prepareSources(job: BackupJob, hooks: PrepareHooks): Promi
       case "db": {
         await openStaging();
         hooks.onPhase("dumping", serverT("backupEngine.phase.dumping", { name: source.ref }));
-        const outcome = await dumpDatabase(source.ref, `${stageDir(job.id)}/db/${dumpFileName(source.ref)}`);
+        const outcome = await dumpDatabase(source.ref, `${stageDir(job.id)}/db`);
+        if (outcome.ok) prepared.notes.push(outcome.note);
+        else prepared.warnings.push(outcome.note);
+        break;
+      }
+
+      case "sqlite": {
+        await openStaging();
+        hooks.onPhase("dumping", serverT("backupEngine.phase.dumping", { name: path.posix.basename(source.ref) }));
+        const outcome = await copySqlite(source.ref, `${stageDir(job.id)}/sqlite/${sqliteCopyName(source.ref)}`);
         if (outcome.ok) prepared.notes.push(outcome.note);
         else prepared.warnings.push(outcome.note);
         break;
@@ -384,8 +404,11 @@ export async function dbTarget(container: string): Promise<DbTarget> {
   return { engine, image, credentials };
 }
 
-async function dumpDatabase(container: string, file: string): Promise<{ ok: boolean; note: string }> {
+async function dumpDatabase(container: string, dir: string): Promise<{ ok: boolean; note: string }> {
   try {
+    const raw = await inspectContainer(container);
+    if (raw && isRedisImage(raw.Config?.Image ?? "")) return await dumpRedis(container, raw, `${dir}/${redisDumpFileName(container)}`);
+    const file = `${dir}/${dumpFileName(container)}`;
     const target = await dbTarget(container);
     const result = await shellRun(dumpScript(target.engine, target.credentials, file), {
       image: target.image,
@@ -404,6 +427,91 @@ async function dumpDatabase(container: string, file: string): Promise<{ ok: bool
     return { ok: true, note: serverT("backupEngine.dumped", { name: container }) };
   } catch (error) {
     return { ok: false, note: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+/**
+ * Redis: `redis-cli --rdb` sunucudan anlık RDB alır (SYNC); container'ın
+ * kendi imajında, ağ ad alanında. Geri yükleme elle (dosyayı çıkar, `dump.rdb`).
+ */
+async function dumpRedis(
+  container: string,
+  raw: NonNullable<Awaited<ReturnType<typeof inspectContainer>>>,
+  file: string,
+): Promise<{ ok: boolean; note: string }> {
+  if (raw.State?.Status !== "running") {
+    return { ok: false, note: serverT("backupEngine.dbNotRunning", { name: container }) };
+  }
+  const env: Record<string, string> = {};
+  for (const entry of raw.Config?.Env ?? []) {
+    const index = entry.indexOf("=");
+    if (index > 0) env[entry.slice(0, index)] = entry.slice(index + 1);
+  }
+  const password = env.REDIS_PASSWORD ?? "";
+  const port = Number(env.REDIS_PORT_NUMBER ?? env.REDIS_PORT ?? 6379) || 6379;
+  const tool = 'CLI=$(command -v redis-cli || command -v valkey-cli || command -v keydb-cli) || { echo "redis-cli not found" >&2; exit 127; }';
+  const result = await shellRun(`${tool}; "$CLI" -h 127.0.0.1 -p ${port} --rdb ${shellQuote(file)}`, {
+    image: raw.Config?.Image ?? "",
+    binds: [`${stagingVolume()}:${STAGE_MOUNT}`],
+    env: password ? { REDISCLI_AUTH: password } : {},
+    networkMode: `container:${container}`,
+    namePrefix: "panel-backup-dump",
+  });
+  if (result.exitCode !== 0) {
+    return {
+      ok: false,
+      note: serverT("backupEngine.dumpFailed", { name: container, output: result.output.trim().slice(0, 300) }),
+    };
+  }
+  return { ok: true, note: serverT("backupEngine.dumped", { name: container }) };
+}
+
+/** Panel imajındaki Node ile çevrimiçi kopya: `VACUUM INTO` canlı DB'yi kilitlemez, WAL'i dahil eder. */
+const SQLITE_COPY_SCRIPT = `
+const { DatabaseSync } = require("node:sqlite");
+const fs = require("node:fs");
+fs.rmSync(process.env.OUT, { force: true });
+const db = new DatabaseSync(process.env.SRC, { readOnly: true });
+try {
+  db.prepare("VACUUM INTO ?").run(process.env.OUT);
+} finally {
+  db.close();
+}
+console.log(fs.statSync(process.env.OUT).size);
+`;
+
+/**
+ * SQLite dosyasının tutarlı kopyası. Dosyanın klasörü yazılabilir bağlanır:
+ * WAL kipindeki bir veritabanını okuyan bağlantı da `-shm` dosyasına yazar.
+ */
+async function copySqlite(hostPath: string, file: string): Promise<{ ok: boolean; note: string }> {
+  const name = path.posix.basename(hostPath);
+  if (!hostPath.startsWith("/") || hostPath.includes("..")) {
+    return { ok: false, note: serverT("backupEngine.sqliteFailed", { name, output: hostPath }) };
+  }
+  const image = await panelImage();
+  if (!image) return { ok: false, note: serverT("backupEngine.sqliteFailed", { name, output: serverT("dbDriver.noImage") }) };
+  const dir = path.posix.dirname(hostPath);
+  try {
+    const result = await getDockerProvider().runThrowaway({
+      image,
+      cmd: ["node", "-e", SQLITE_COPY_SCRIPT],
+      binds: [`${dir}:/sqlite-src`, `${stagingVolume()}:${STAGE_MOUNT}`],
+      env: { SRC: `/sqlite-src/${name}`, OUT: file },
+      namePrefix: "panel-backup-sqlite",
+      timeoutMs: 600_000,
+      user: "0:0",
+    });
+    if (result.exitCode !== 0) {
+      return { ok: false, note: serverT("backupEngine.sqliteFailed", { name: hostPath, output: result.output.trim().slice(0, 300) }) };
+    }
+    const bytes = Number((result.stdout ?? result.output).trim().split("\n").pop());
+    return {
+      ok: true,
+      note: serverT("backupEngine.sqliteCopied", { name, size: Number.isFinite(bytes) ? formatBytes(bytes) : "?" }),
+    };
+  } catch (error) {
+    return { ok: false, note: serverT("backupEngine.sqliteFailed", { name: hostPath, output: error instanceof Error ? error.message : String(error) }) };
   }
 }
 

@@ -12,7 +12,8 @@ export type SystemCategory = "docker" | "os" | "database";
 export type Category = SystemCategory | "custom";
 export const SYSTEM_CATEGORIES: readonly SystemCategory[] = ["docker", "os", "database"];
 
-export type SourceKind = "volume" | "host_dir" | "panel_db" | "container" | "db";
+/** `db`: postgres/mysql/redis container'ı (ref = container adı); `sqlite`: SQLite dosyası (ref = host yolu). */
+export type SourceKind = "volume" | "host_dir" | "panel_db" | "container" | "db" | "sqlite";
 
 export type RunKind = "backup" | "restore" | "verify";
 /** `warning`: yedek alındı ama eksik (restic çıkış 3) ya da anormal boyut. */
@@ -244,12 +245,14 @@ export type OsItem = {
 export type DbEngineKind = "postgres" | "mysql";
 
 export type DbItem = {
-  /** container adı; panel veritabanı için "panel". */
+  /** container adı; SQLite'ta host yolu; panel veritabanı için boş. */
   ref: string;
-  kind: "db" | "panel_db";
-  engine: DbEngineKind | "sqlite";
+  kind: "db" | "panel_db" | "sqlite";
+  engine: DbEngineKind | "redis" | "sqlite";
   image: string;
   state: string;
+  /** SQLite: dosyayı kullanan container (envanterden); diğerlerinde boş. */
+  owner?: string;
   /** Kimlik bilgisi nereden: container env, panel bağlantısı ya da yok. */
   credentials: "env" | "connection" | "missing" | "none";
   selected: boolean;

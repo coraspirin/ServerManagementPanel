@@ -604,6 +604,21 @@ function DbRow({ item }: { item: DbItem }) {
       </>
     );
   }
+  if (item.kind === "sqlite") {
+    return (
+      <>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="font-medium">{item.ref.split("/").pop()}</span>
+          <span className="rounded border border-line px-1 text-[10px] text-subtle">sqlite</span>
+          {item.owner && <span className="text-[11px] text-subtle">{item.owner}</span>}
+        </div>
+        <code className="block truncate font-mono text-xs text-subtle" title={item.ref}>
+          {item.ref}
+        </code>
+        <div className="text-xs text-subtle">{t("backup.scope.sqliteHint")}</div>
+      </>
+    );
+  }
   return (
     <>
       <div className="flex flex-wrap items-center gap-2">
@@ -612,6 +627,7 @@ function DbRow({ item }: { item: DbItem }) {
         <span className={`text-[11px] ${item.state === "running" ? "text-ok" : "text-subtle"}`}>{item.state}</span>
       </div>
       <div className="truncate text-xs text-subtle">{item.image}</div>
+      {item.engine === "redis" && <div className="text-xs text-subtle">{t("backup.scope.redisHint")}</div>}
       <div className={`text-xs ${item.credentials === "missing" ? "text-danger" : "text-subtle"}`}>
         {t(`backup.scope.credentials.${item.credentials}`)}
         {item.credentials === "missing" && (

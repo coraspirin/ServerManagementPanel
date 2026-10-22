@@ -443,7 +443,7 @@ function RestoreModal({
   const [target, setTarget] = useState(`/root/geri-yukleme-${snapshot.shortId}`);
   const [browsing, setBrowsing] = useState(false);
   const containers = (items as DockerItem[]).filter((item) => "mounts" in item && item.selected).map((item) => item.name);
-  const databases = (items as DbItem[]).filter((item) => "credentials" in item && item.kind === "db").map((item) => item.ref);
+  const databases = (items as DbItem[]).filter((item) => "credentials" in item && item.kind === "db" && item.engine !== "redis").map((item) => item.ref);
   const choices = mode === "container" ? containers : mode === "database" ? databases : [];
   const [choice, setChoice] = useState(choices[0] ?? "");
   const [confirmText, setConfirmText] = useState("");

@@ -61,9 +61,10 @@ function sourcesFrom(category: SystemCategory, raw: unknown): SourceInput[] | nu
       if (!path.startsWith("/") || path.includes("..") || OS_FORBIDDEN.test(path) || path === "") return null;
       sources.push({ kind: "host_dir", ref: path, enabled: selected });
     } else {
-      const kind = entry.kind === "panel_db" ? "panel_db" : "db";
+      const kind = entry.kind === "panel_db" ? "panel_db" : entry.kind === "sqlite" ? "sqlite" : "db";
       const ref = kind === "panel_db" ? "" : String(entry.ref ?? "");
       if (kind === "db" && !/^[A-Za-z0-9][A-Za-z0-9_.-]*$/.test(ref)) return null;
+      if (kind === "sqlite" && (!ref.startsWith("/") || ref.includes("..") || OS_FORBIDDEN.test(ref))) return null;
       sources.push({ kind, ref, enabled: selected });
     }
   }

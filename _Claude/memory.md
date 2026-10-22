@@ -12,6 +12,11 @@ Biçim:
 
 ---
 
+## 2026-10-22 14:59 — Yedekleme/Veritabanı: SQLite dosyaları ve Redis listeye eklendi
+- Sorun: sekme yalnız imaj adı postgres/mysql olan container'ları buluyordu; `/database` envanterindeki SQLite dosyaları (defterim, homeassistant, vaultwarden, spiderfoot, pihole…) ve Redis (paperless-broker) görünmüyordu.
+- `discover.ts` (`isRedisImage`, envanterden SQLite), `sources.ts` (`copySqlite` = panel imajında `VACUUM INTO`, `dumpRedis` = `redis-cli --rdb`), yeni kaynak türü `sqlite` (`types.ts`, `store/jobs.ts`, API doğrulaması), `SystemTab.tsx` satırı, `SnapshotBrowser` Redis'i DB geri yükleme listesinden çıkarır; metinler `backupEngine.sqlite*`, `backup.scope.sqliteHint/redisHint`, `backup.source.sqlite` (tr/en/de).
+- Doğrulama: typecheck, lint, i18n, test 592/592. Sunucuda elle: kopya betiği defterim.db → integrity ok; `redis-cli --rdb` paperless-broker → 3 KB RDB. Uçtan uca restic koşusu yok. Commit/deploy yok.
+
 ## 2026-10-14 22:40 — v1.13.2 yayınlandı: ilk native ajan yayını, merkez deploy, Pi kendini güncelledi
 - CI logu (`gh auth login` sonrası): agent-release v1.13.1'de `TestHataMetinleriMerkezleUyumlu` düştü — test `power.cancel`'ı gerçekten çalıştırıyordu, runner'da `shutdown` vardı. Düzeltme `helper.commandPath` (+ `hint.ts` `#` filtresi) → commit `5a27d1d`; `set-version.sh patch --commit` → `67b99be` + `v1.13.2`; push.
 - İş akışları v1.13.2: agent-release ✓ (5 ikili, SHA256SUMS + .sig, install-agent.sh), Docker imajı ✓, CI ✓. İmza bağımsız doğrulandı (OpenSSL, gömülü anahtar).

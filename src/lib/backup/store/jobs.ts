@@ -24,7 +24,7 @@ import {
 
 type Row = Record<string, string | number | null>;
 
-const SOURCE_KINDS = new Set<SourceKind>(["volume", "host_dir", "panel_db", "container", "db"]);
+const SOURCE_KINDS = new Set<SourceKind>(["volume", "host_dir", "panel_db", "container", "db", "sqlite"]);
 
 function parseObject<T extends object>(raw: unknown, fallback: T): T {
   if (typeof raw !== "string" || raw.length === 0) return { ...fallback };

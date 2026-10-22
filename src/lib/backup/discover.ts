@@ -1,5 +1,6 @@
 import "server-only";
 
+import { engineOf } from "@/lib/dbadmin/discovery";
 import { listConnections } from "@/lib/dbadmin/store";
 import { currentHostId, LOCAL_HOST_ID } from "@/lib/hosts/context";
 import { panelContainerName } from "@/lib/host/self";
@@ -36,6 +37,14 @@ const DB_PATTERNS: { engine: DbEngineKind; pattern: RegExp }[] = [
 export function dbEngineOf(image: string): DbEngineKind | null {
   return DB_PATTERNS.find((entry) => entry.pattern.test(image))?.engine ?? null;
 }
+
+/** Redis/Valkey/KeyDB sunucusu mu (exporter, yönetim arayüzü vb. hariç). */
+export function isRedisImage(image: string): boolean {
+  return engineOf(image) === "redis";
+}
+
+/** Envanter satırının anahtarından SQLite dosyasının host yolu. */
+export const SQLITE_KEY_PREFIX = "sqlite:";
 
 /** SQLite benzeri dosya tabanlı veri işaretleri — "yedekte durdur" önerilir. */
 const STOP_HINTS = /home-?assistant|vaultwarden|bitwarden|jellyfin|plex|uptime-kuma|sonarr|radarr|prowlarr|lidarr|bazarr|grafana|gitea|forgejo|paperless|immich|nextcloud|n8n|node-red|zigbee2mqtt/i;
@@ -203,9 +212,26 @@ export async function discoverDatabases(): Promise<DbItem[]> {
     (connection) => connection.container.length > 0 && connection.username.length > 0,
   );
   const items: DbItem[] = [];
+  const selected = (key: string) => {
+    const source = saved.get(key);
+    return source ? source.enabled : job ? job.options.autoInclude : true;
+  };
 
   const containers = await getDockerProvider().list(true);
   for (const container of containers) {
+    if (isRedisImage(container.image)) {
+      const raw = await inspectContainer(container.id);
+      items.push({
+        ref: container.name,
+        kind: "db",
+        engine: "redis",
+        image: container.image,
+        state: container.state,
+        credentials: envMap(raw?.Config?.Env).REDIS_PASSWORD ? "env" : "none",
+        selected: selected(`db:${container.name}`),
+      });
+      continue;
+    }
     const engine = dbEngineOf(container.image);
     if (!engine) continue;
     const raw = await inspectContainer(container.id);
@@ -215,7 +241,6 @@ export async function discoverDatabases(): Promise<DbItem[]> {
       : connections.some((connection) => connection.container === container.name)
         ? "connection"
         : "missing";
-    const source = saved.get(`db:${container.name}`);
     items.push({
       ref: container.name,
       kind: "db",
@@ -223,7 +248,24 @@ export async function discoverDatabases(): Promise<DbItem[]> {
       image: container.image,
       state: container.state,
       credentials,
-      selected: source ? source.enabled : job ? job.options.autoInclude : true,
+      selected: selected(`db:${container.name}`),
+    });
+  }
+
+  // SQLite dosyaları Veritabanı sayfasının envanterinden (taramayı o yapar).
+  const states = new Map(containers.map((container) => [container.name, container.state]));
+  for (const connection of listConnections()) {
+    if (connection.engine !== "sqlite" || !connection.instanceKey.startsWith(SQLITE_KEY_PREFIX)) continue;
+    const file = connection.instanceKey.slice(SQLITE_KEY_PREFIX.length);
+    items.push({
+      ref: file,
+      kind: "sqlite",
+      engine: "sqlite",
+      image: "",
+      state: states.get(connection.container) ?? "",
+      owner: connection.container,
+      credentials: "none",
+      selected: selected(`sqlite:${file}`),
     });
   }
 
