@@ -24,6 +24,6 @@ python agent-deploy.py 192.168.61.107 --version 1.12.6
 git add -A
 git commit -m "Ajan kendini güncelleme + agent-deploy.py"
 git push
-git tag v1.12.7
-git push origin v1.12.7
-gh release create v1.12.7 --title "v1.12.7" --generate-notes
+git tag v1.13.1
+git push origin v1.13.1
+gh release create v1.13.1 --title "v1.13.1" --generate-notes
